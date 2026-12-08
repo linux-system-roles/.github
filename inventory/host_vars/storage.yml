@@ -9,4 +9,5 @@ role_specific_contributing: include_files/storage_contributing.md
 runtime_collection_requirements:
   - name: ansible.posix
 test_collection_requirements:
+  - name: ansible.posix
   - name: fedora.linux_system_roles
