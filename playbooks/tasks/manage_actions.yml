@@ -79,6 +79,145 @@
         or ((org_selected_actions.stdout | from_json).patterns_allowed | d([]) | sort)
            != (update_files_allowed_action_patterns | sort)
 
+# Assisted by goose using model(s) GLM-5.3
+#
+# GitHub enforces a default Actions event policy that blocks
+# pull_request_target in public repositories since 2026-12-02.  The
+# citest-instructions.yml workflow needs pull_request_target so fork PRs can
+# receive the CI test instructions comment - pull_request withholds the
+# write token needed to post it.  Ensure an organization-level Actions
+# policy explicitly allows it.  The policy is scoped to this one workflow
+# file so all of the other workflows keep the default event policy.
+- name: Manage the organization Actions policy allowing pull_request_target
+  when:
+    - manage_actions_phase == 'setup'
+    - not (lsr_dry_run | d(true) | bool)
+  vars:
+    manage_actions_event_policy_name: >-
+      Allow pull_request_target for citest-instructions
+    manage_actions_event_policy_workflows:
+      - .github/workflows/citest-instructions.yml
+    manage_actions_event_policy_allowed_events:
+      - pull_request_target
+    manage_actions_event_policy_payload: >-
+      {{ {
+           'name': manage_actions_event_policy_name,
+           'enforcement': 'active',
+           'conditions': {
+             'repository_name': {
+               'include': ['~ALL'],
+               'exclude': [],
+             },
+             'workflow_path': {
+               'include': manage_actions_event_policy_workflows,
+               'exclude': [],
+             },
+           },
+           'rules': [
+             {
+               'type': 'restrict_action_events',
+               'parameters': {
+                 'allowed_events': manage_actions_event_policy_allowed_events,
+               },
+             },
+           ],
+         } }}
+  block:
+    - name: Get the organization Actions policies
+      command:
+        argv:
+          - gh
+          - api
+          - "orgs/{{ github_org }}/actions/policies"
+      register: org_actions_policies
+      changed_when: false
+
+    - name: Find the pull_request_target Actions policy
+      set_fact:
+        manage_actions_event_policy_current: >-
+          {{ (org_actions_policies.stdout | from_json).policies
+             | selectattr('name', 'eq', manage_actions_event_policy_name)
+             | first | default({}) }}
+
+    - name: Get the full pull_request_target Actions policy
+      # The policies list response omits conditions and rules - fetch the full
+      # policy so the up-to-date comparison sees the complete state.
+      command:
+        argv:
+          - gh
+          - api
+          - "orgs/{{ github_org }}/actions/policies/{{ manage_actions_event_policy_current.id }}"
+      register: org_action_policy_details
+      changed_when: false
+      when: (manage_actions_event_policy_current.id | default(0)) > 0
+
+    - name: Record the full pull_request_target Actions policy details
+      set_fact:
+        manage_actions_event_policy_current: >-
+          {{ (org_action_policy_details.stdout | default('')) | from_json
+             if (org_action_policy_details.stdout | default('')) | length > 0
+             else manage_actions_event_policy_current }}
+
+    - name: Check whether the pull_request_target Actions policy is up to date
+      set_fact:
+        manage_actions_event_policy_matches: >-
+          {{ (manage_actions_event_policy_current.id | default(0)) > 0
+             and manage_actions_event_policy_current.enforcement | default('') == 'active'
+             and (manage_actions_event_policy_current_workflow_path.include | default([]) | sort)
+                == (manage_actions_event_policy_workflows | sort)
+             and (manage_actions_event_policy_current_workflow_path.exclude | default([]) | length) == 0
+             and ((manage_actions_event_policy_current_repository_name | length) == 0
+                  or (manage_actions_event_policy_current_repository_name.include | default([]) | sort) == ['~ALL'])
+             and (manage_actions_event_policy_current_rules | length) == 1
+             and (manage_actions_event_policy_current_rule.type | default('')) == 'restrict_action_events'
+             and (manage_actions_event_policy_current_rule_parameters.allowed_events | default([]) | sort)
+                == (manage_actions_event_policy_allowed_events | sort) }}
+      vars:
+        manage_actions_event_policy_current_workflow_path: >-
+          {{ (manage_actions_event_policy_current.conditions | default({})).workflow_path | default({}) }}
+        manage_actions_event_policy_current_repository_name: >-
+          {{ (manage_actions_event_policy_current.conditions | default({})).repository_name | default({}) }}
+        manage_actions_event_policy_current_rules: >-
+          {{ manage_actions_event_policy_current.rules | default([]) }}
+        manage_actions_event_policy_current_rule: >-
+          {{ manage_actions_event_policy_current_rules[0]
+             if (manage_actions_event_policy_current_rules | length) > 0
+             else {} }}
+        manage_actions_event_policy_current_rule_parameters: >-
+          {{ manage_actions_event_policy_current_rule.parameters | default({}) }}
+
+    - name: Create the pull_request_target Actions policy
+      command:
+        argv:
+          - gh
+          - api
+          - --method
+          - POST
+          - "orgs/{{ github_org }}/actions/policies"
+          - --input
+          - '-'
+        stdin: >-
+          {{ manage_actions_event_policy_payload | to_json }}
+        stdin_add_newline: false
+      when: (manage_actions_event_policy_current.id | default(0)) == 0
+
+    - name: Update the pull_request_target Actions policy
+      command:
+        argv:
+          - gh
+          - api
+          - --method
+          - PUT
+          - "orgs/{{ github_org }}/actions/policies/{{ manage_actions_event_policy_current.id }}"
+          - --input
+          - '-'
+        stdin: >-
+          {{ manage_actions_event_policy_payload | to_json }}
+        stdin_add_newline: false
+      when:
+        - (manage_actions_event_policy_current.id | default(0)) > 0
+        - not manage_actions_event_policy_matches
+
 - name: Ensure gh actions-lock extension is installed
   shell:
     executable: /bin/bash
