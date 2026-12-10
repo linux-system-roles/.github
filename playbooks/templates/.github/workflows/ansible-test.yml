@@ -79,7 +79,15 @@ jobs:
       - name: Install tox, tox-lsr
         run: |
           set -euxo pipefail
-          pip3 install "{{ tox_lsr_url }}"
+{%- raw %}
+          if [ "${{ matrix.versions.python }}" = "3.9" ]; then
+            # newer virtualenv (21.16+) cannot create python 3.9 venvs
+            virtualenv='virtualenv<21.16'
+          else
+            virtualenv=virtualenv
+          fi
+{%- endraw +%}
+          pip3 install "$virtualenv" "{{ tox_lsr_url }}"
 
       - name: Set up Python
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0

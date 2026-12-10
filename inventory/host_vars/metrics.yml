@@ -22,3 +22,4 @@ runtime_collection_requirements:
   - name: ansible.posix
   - name: fedora.linux_system_roles
 test_collection_requirements: []
+role_specific_contributing: include_files/metrics_contributing.md
